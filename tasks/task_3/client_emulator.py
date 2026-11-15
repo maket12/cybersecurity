@@ -3,8 +3,14 @@
 import argparse
 import asyncio
 import logging
+from pathlib import Path
 import sys
 import time
+
+# Add repo root to sys.path
+_repo_root = Path(__file__).resolve().parent.parent.parent
+if str(_repo_root) not in sys.path:
+    sys.path.insert(0, str(_repo_root))
 
 from tasks.task_3.src.client.iot_device import VirtualIoTDevice
 from tasks.task_3.src.client.attack_injector import AttackInjector, AttackType

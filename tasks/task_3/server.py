@@ -3,10 +3,16 @@
 import argparse
 import asyncio
 import logging
+from pathlib import Path
 import signal
 import sys
 import uuid
 from typing import Optional
+
+# Add repo root to sys.path
+_repo_root = Path(__file__).resolve().parent.parent.parent
+if str(_repo_root) not in sys.path:
+    sys.path.insert(0, str(_repo_root))
 
 from tasks.task_3.src.server.tcp_server import SPTPServer
 from tasks.task_3.src.protocol.constants import DeviceMode
