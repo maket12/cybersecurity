@@ -1,0 +1,1 @@
+Kuznyechik GOST R 34.12-2015 Block Cipher Verification Payload (128-bit block)
