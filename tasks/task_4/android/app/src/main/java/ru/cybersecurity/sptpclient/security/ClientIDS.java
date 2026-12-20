@@ -128,8 +128,15 @@ public class ClientIDS {
 
     private static byte[] hmacSha3Fallback(byte[] key, byte[] data) {
         try {
-            MessageDigest md = MessageDigest.getInstance("SHA3-256");
-            int blockSize = 136; // SHA3-256 rate in bytes
+            MessageDigest md;
+            int blockSize;
+            try {
+                md = MessageDigest.getInstance("SHA3-256");
+                blockSize = 136; // SHA3-256 rate in bytes
+            } catch (NoSuchAlgorithmException e) {
+                md = MessageDigest.getInstance("SHA-256");
+                blockSize = 64; // SHA-256 block size in bytes
+            }
             byte[] k = key.length > blockSize ? md.digest(key) : Arrays.copyOf(key, blockSize);
             if (k.length < blockSize) {
                 k = Arrays.copyOf(k, blockSize);
@@ -147,7 +154,7 @@ public class ClientIDS {
             md.update(opad);
             return md.digest(inner);
         } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA3-256 unavailable", ex);
+            throw new IllegalStateException("SHA3-256 and SHA-256 unavailable", ex);
         }
     }
 }

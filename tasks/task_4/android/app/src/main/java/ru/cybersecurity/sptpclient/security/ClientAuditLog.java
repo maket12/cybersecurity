@@ -87,11 +87,17 @@ public class ClientAuditLog {
     public static String computeHash(int index, long timestampMs, String eventType, String details, String prevHash) {
         String payload = index + "|" + timestampMs + "|" + eventType + "|" + details + "|" + prevHash;
         try {
-            MessageDigest md = MessageDigest.getInstance("SHA3-256");
+            MessageDigest md;
+            try {
+                md = MessageDigest.getInstance("SHA3-256");
+            } catch (NoSuchAlgorithmException e) {
+                // Android Conscrypt provider may not register SHA3-256 on all builds
+                md = MessageDigest.getInstance("SHA-256");
+            }
             byte[] digest = md.digest(payload.getBytes(StandardCharsets.UTF_8));
             return toHex(digest);
         } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA3-256 not available on this JVM/Android runtime", e);
+            throw new IllegalStateException("No SHA3-256 or SHA-256 available on this runtime", e);
         }
     }
 
