@@ -1,0 +1,8 @@
+# Журнал промптов (Lab 4, Part 2)
+
+| № | Задача | Текст промпта | Краткий ответ |
+|---|--------|---------------|---------------|
+| 1 | Постановка задачи и выбор стека | «Привет. Была реализована лаба 4(1 часть), где был сделан сервер. Теперь необходимо выполнить вторую часть 4 лабы... Стек разработки - Java, Kotlin или Python.» | Изучены `tasks/task_3` (протокол SPTP, `CryptoEngine`, `SPTPServer`) и установленные рантаймы (Python 3.12.2, Java 25, Go 1.26.2). Согласованы стек (Python 3.12 + Tkinter UI), каталог `tasks/task_4/` и переиспользование модулей из `tasks/task_3`. |
+| 2 | Реализация ядра безопасности клиента | Реализовать клиентский IDS/IPS и локальную хеш-цепочку аудита для невозможности скрытной компрометации. | Созданы `tasks/task_4/src/client_ids.py` (аутентификация сервера по HMAC-SHA3-256, Anti-Replay, проверка timestamp, валидация команд) и `tasks/task_4/src/client_audit.py` (SHA3-256 хеш-цепочка с `verify_integrity()`). |
+| 3 | Реализация клиента и UI | Реализовать асинхронный SPTP-клиент и минимальный UI в стиле Android-приложения. | Созданы `tasks/task_4/src/secure_client.py` (взаимное рукопожатие, проверка `HANDSHAKE_CHALLENGE` на PSK и `HANDSHAKE_SUCCESS` на `K_auth`, телеметрия, реакция на `COMMAND`/`FORCE_REAUTH`, zeroization ключей), `tasks/task_4/src/ui_app.py` (Tkinter UI) и `tasks/task_4/client_app.py` (GUI/CLI). |
+| 4 | Верификация и отчёт | Написать юнит- и E2E-тесты, проверить работу с сервером `tasks/task_3`, оформить документацию. | Написаны тесты в `tasks/task_4/tests/`, исправлена проверка `HANDSHAKE_SUCCESS` на ключе `K_auth`, все 7 тестов прошли (`pytest tasks/task_4/tests -v`). Оформлены `TASK.md`, `README.md`, `DEFENSE.md`, `PROMPTS.md`. |

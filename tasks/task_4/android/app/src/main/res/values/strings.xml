@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">SPTP Secure Client</string>
+    <string name="btn_connect">Подключиться</string>
+    <string name="btn_disconnect">Отключиться</string>
+    <string name="btn_send_telemetry">Отправить телеметрию</string>
+    <string name="btn_verify_audit">Проверить аудит</string>
+    <string name="status_disconnected">DISCONNECTED</string>
+    <string name="mode_normal">NORMAL</string>
+</resources>
