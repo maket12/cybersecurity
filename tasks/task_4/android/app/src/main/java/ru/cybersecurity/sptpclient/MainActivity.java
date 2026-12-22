@@ -49,6 +49,7 @@ public class MainActivity extends AppCompatActivity {
     private double sensorHumBase = 45.0;
     private float sensorBattery = 99.0f;
 
+    private volatile Thread autoLoopThread;
     private volatile boolean connected = false;
     private volatile boolean serverAuthenticated = false;
     private volatile String currentMode = "NORMAL";
@@ -100,7 +101,9 @@ public class MainActivity extends AppCompatActivity {
                     tvConnectionStatus.setText("Статус соединения: CONNECTED (" + host + ":" + port + ")");
                     tvServerAuth.setText("Аутентификация сервера: OK (HMAC-SHA3-256)");
                     appendMessage("[HANDSHAKE] Server authentication: OK (TCP SPTP)");
+                    appendMessage("[AUTO] Telemetry loop started, interval=" + pollingIntervalMs + "ms (controlled by server commands)");
                 });
+                startAutoLoop();
             } catch (Exception e) {
                 connected = false;
                 serverAuthenticated = false;
@@ -131,38 +134,105 @@ public class MainActivity extends AppCompatActivity {
             appendMessage("[IDS] Blocked: connect and authenticate server first");
             return;
         }
+        // Manual button = request one extra immediate telemetry sample right now;
+        // the periodic loop below keeps reporting at the server-controlled interval.
         executor.execute(() -> {
             try {
-                float temp, hum, pressure, battery;
-                synchronized (sensorRandom) {
-                    // Simulate realistic sensor drift around a slowly varying baseline
-                    // (kept well inside IDS sanity bounds and non-spike deltas).
-                    sensorTempBase += (sensorRandom.nextDouble() - 0.5) * 0.2;
-                    sensorHumBase += (sensorRandom.nextDouble() - 0.5) * 0.4;
-                    sensorBattery = Math.max(1.0f, sensorBattery - 0.02f);
-                    temp = (float) (sensorTempBase + (sensorRandom.nextDouble() - 0.5) * 0.4);
-                    hum = (float) (sensorHumBase + (sensorRandom.nextDouble() - 0.5) * 0.6);
-                    pressure = (float) (1013.25 + (sensorRandom.nextDouble() - 0.5) * 1.2);
-                    battery = sensorBattery;
-                }
-                int modeCode = "LOW_POWER".equals(currentMode) ? 2 : ("ALERT".equals(currentMode) ? 4 : 1);
-                long seq = netClient.sendTelemetry(temp, hum, pressure, battery, modeCode);
-                String payload = String.format(Locale.US, "seq=%d;temp=%.1f;hum=%.1f;mode=%s", seq, temp, hum, currentMode);
-                auditLog.append("TELEMETRY", payload);
-
-                SptpNetworkClient.Packet resp = netClient.tryReadResponse(300);
-                mainHandler.post(() -> {
-                    appendMessage("[TX] #" + seq + " " + payload);
-                    if (resp != null) {
-                        appendMessage("[RX] msgType=0x" + Integer.toHexString(resp.msgType) + " status=" + resp.status);
-                        tvLastCommands.setText("Последний ответ сервера: type=0x" + Integer.toHexString(resp.msgType) + " status=" + resp.status);
-                    }
-                });
+                sendOneTelemetry();
             } catch (Exception e) {
                 auditLog.append("TX_ERR", String.valueOf(e.getMessage()));
                 mainHandler.post(() -> appendMessage("[ERR] Telemetry failed: " + e.getMessage()));
             }
         });
+    }
+
+    private void startAutoLoop() {
+        if (autoLoopThread != null && autoLoopThread.isAlive()) {
+            return;
+        }
+        autoLoopThread = new Thread(() -> {
+            while (connected) {
+                try {
+                    if (serverAuthenticated) {
+                        sendOneTelemetry();
+                    }
+                    int interval = Math.max(100, pollingIntervalMs);
+                    // Sleep in small slices so incoming COMMAND packets are handled promptly
+                    int slept = 0;
+                    while (slept < interval && connected) {
+                        int slice = Math.min(150, interval - slept);
+                        SptpNetworkClient.Packet resp = netClient.tryReadResponse(slice);
+                        slept += slice;
+                        if (resp != null) {
+                            handleServerMessage(resp);
+                        }
+                    }
+                } catch (Exception e) {
+                    if (connected) {
+                        mainHandler.post(() -> appendMessage("[AUTO] Error: " + e.getMessage()));
+                    }
+                }
+            }
+        }, "sptp-telemetry-loop");
+        autoLoopThread.start();
+    }
+
+    private void handleServerMessage(SptpNetworkClient.Packet packet) throws Exception {
+        if (packet.msgType != SptpNetworkClient.MSG_COMMAND) {
+            final int type = packet.msgType;
+            mainHandler.post(() -> appendMessage("[RX] msgType=0x" + Integer.toHexString(type)));
+            return;
+        }
+        byte[] plain = netClient.decryptSessionPayload(packet.payload);
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(plain).order(java.nio.ByteOrder.BIG_ENDIAN);
+        int commandId = bb.getInt();
+        int targetMode = bb.get() & 0xFF;
+        int intervalMs = bb.getInt() & 0xFFFFFFFF;
+        int flags = bb.getShort() & 0xFFFF;
+
+        String modeName;
+        switch (targetMode) {
+            case 1: modeName = "NORMAL"; break;
+            case 2: modeName = "LOW_POWER"; break;
+            case 3: modeName = "DIAGNOSTIC"; break;
+            case 4: modeName = "ALERT"; break;
+            default: modeName = "NORMAL"; targetMode = 1; break;
+        }
+        // Enforce safe interval bounds on client side (ClientIDS constraints)
+        intervalMs = Math.min(60000, Math.max(100, intervalMs));
+
+        currentMode = modeName;
+        pollingIntervalMs = intervalMs;
+        auditLog.append("COMMAND", String.format(Locale.US,
+                "cmdId=%d;mode=%s;interval=%dms;flags=%d", commandId, modeName, intervalMs, flags));
+        netClient.sendCommandAck(commandId, 0, targetMode, intervalMs);
+
+        final String finalMode = modeName;
+        final int finalInterval = intervalMs;
+        final int finalCmdId = commandId;
+        mainHandler.post(() -> {
+            tvCurrentMode.setText("Режим работы: " + finalMode + " (" + finalInterval + " мс)");
+            tvLastCommands.setText("Последняя команда сервера: #" + finalCmdId + " -> " + finalMode + " / " + finalInterval + "ms (ACK отправлен)");
+            appendMessage("[COMMAND] #" + finalCmdId + " -> mode=" + finalMode + ", interval=" + finalInterval + "ms; ACK sent");
+        });
+    }
+
+    private void sendOneTelemetry() throws Exception {
+        float temp, hum, pressure, battery;
+        synchronized (sensorRandom) {
+            sensorTempBase += (sensorRandom.nextDouble() - 0.5) * 0.2;
+            sensorHumBase += (sensorRandom.nextDouble() - 0.5) * 0.4;
+            sensorBattery = Math.max(1.0f, sensorBattery - 0.02f);
+            temp = (float) (sensorTempBase + (sensorRandom.nextDouble() - 0.5) * 0.4);
+            hum = (float) (sensorHumBase + (sensorRandom.nextDouble() - 0.5) * 0.6);
+            pressure = (float) (1013.25 + (sensorRandom.nextDouble() - 0.5) * 1.2);
+            battery = sensorBattery;
+        }
+        int modeCode = "LOW_POWER".equals(currentMode) ? 2 : ("DIAGNOSTIC".equals(currentMode) ? 3 : ("ALERT".equals(currentMode) ? 4 : 1));
+        long seq = netClient.sendTelemetry(temp, hum, pressure, battery, modeCode);
+        String payload = String.format(Locale.US, "seq=%d;temp=%.1f;hum=%.1f;mode=%s", seq, temp, hum, currentMode);
+        auditLog.append("TELEMETRY", payload);
+        mainHandler.post(() -> appendMessage("[AUTO-TX] #" + seq + " " + payload));
     }
 
     private void verifyAuditChain() {

@@ -18,6 +18,71 @@ from tasks.task_3.src.server.tcp_server import SPTPServer
 from tasks.task_3.src.protocol.constants import DeviceMode
 from tasks.task_3.src.protocol.messages import CommandPayload
 
+MODE_PRESETS = {
+    "normal": (DeviceMode.MODE_NORMAL, 1000),
+    "1": (DeviceMode.MODE_NORMAL, 1000),
+    "low": (DeviceMode.MODE_POWER_SAVING, 5000),
+    "power": (DeviceMode.MODE_POWER_SAVING, 5000),
+    "2": (DeviceMode.MODE_POWER_SAVING, 5000),
+    "diag": (DeviceMode.MODE_DIAGNOSTIC, 300),
+    "diagnostic": (DeviceMode.MODE_DIAGNOSTIC, 300),
+    "3": (DeviceMode.MODE_DIAGNOSTIC, 300),
+    "alert": (DeviceMode.MODE_ALERT, 200),
+    "4": (DeviceMode.MODE_ALERT, 200),
+}
+
+
+def start_console_controller(loop: asyncio.AbstractEventLoop, server: SPTPServer) -> None:
+    """Background thread reading operator commands from stdin to queue device modes."""
+    import threading
+
+    counter = {"id": 100}
+
+    def enqueue_mode(mode_code: DeviceMode, interval_ms: int, label: str) -> None:
+        counter["id"] += 1
+        cmd = CommandPayload(
+            command_id=counter["id"],
+            target_mode=int(mode_code),
+            polling_interval_ms=int(interval_ms),
+            flags=0,
+        )
+        server.client_manager.queue_command(DEFAULT_DEVICE_ID, cmd)
+        logger.info("Queued command CmdID=%d -> %s (interval=%dms) for %s",
+                    cmd.command_id, label, interval_ms, DEFAULT_DEVICE_ID.hex())
+
+    def reader_thread() -> None:
+        print(" [CONTROL] Server commands: normal | low | diag | alert  (or: <mode> <interval_ms>, e.g. 'diag 250')")
+        while True:
+            try:
+                line = sys.stdin.readline()
+            except Exception:
+                break
+            if not line:
+                break
+            parts = line.strip().lower().split()
+            if not parts:
+                continue
+            preset = MODE_PRESETS.get(parts[0])
+            if not preset:
+                print(f" [CONTROL] Unknown mode '{parts[0]}'. Use normal | low | diag | alert")
+                continue
+            mode_code, interval_ms = preset
+            if len(parts) >= 2 and parts[1].isdigit():
+                interval_ms = max(100, min(60000, int(parts[1])))
+            loop.call_soon_threadsafe(enqueue_mode, mode_code, interval_ms, parts[0].upper())
+
+    # Queue initial command so client receives a mode assignment right after connecting
+    first_cmd = CommandPayload(
+        command_id=1,
+        target_mode=int(DeviceMode.MODE_NORMAL),
+        polling_interval_ms=1000,
+        flags=0,
+    )
+    server.client_manager.queue_command(DEFAULT_DEVICE_ID, first_cmd)
+    logger.info("Queued initial command CmdID=1 -> NORMAL (1000ms)")
+
+    threading.Thread(target=reader_thread, name="sptp-console-ctl", daemon=True).start()
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -69,6 +134,9 @@ async def main_async(args: argparse.Namespace) -> None:
     print(" Press Ctrl+C to shut down.")
     print("=" * 70 + "\n")
 
+    if not args.no_initial_command:
+        start_console_controller(asyncio.get_running_loop(), server)
+
     stop_event = asyncio.Event()
 
     loop = asyncio.get_running_loop()
@@ -100,7 +168,8 @@ def main() -> None:
     parser.add_argument("--device-id", help="Hex string of 16-byte Device UUID")
     parser.add_argument("--device-name", help="Human-readable device name")
     parser.add_argument("--psk", help="Hex string of 32-byte Pre-Shared Key")
-    parser.add_argument("--queue-command", action="store_true", help="Queue an initial command for the test device")
+    parser.add_argument("--queue-command", action="store_true", help="Queue an initial DIAGNOSTIC command for the test device")
+    parser.add_argument("--no-initial-command", action="store_true", help="Disable automatic NORMAL command and interactive console control")
     args = parser.parse_args()
 
     try:

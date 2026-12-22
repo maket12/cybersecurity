@@ -347,6 +347,11 @@ class SPTPServer:
                         client.device_id,
                         f"CmdID={pending_cmd.command_id}, Mode={pending_cmd.target_mode}, Int={pending_cmd.polling_interval_ms}ms",
                     )
+                    logger.info(
+                        "COMMAND_TX %s CmdID=%d targetMode=%d interval=%dms (encrypted)",
+                        client.device_id.hex(), pending_cmd.command_id,
+                        pending_cmd.target_mode, pending_cmd.polling_interval_ms,
+                    )
             return
 
         # Phase 4: COMMAND_ACK
@@ -361,6 +366,11 @@ class SPTPServer:
                 "COMMAND_ACK_RX",
                 client.device_id,
                 f"CmdID={ack.command_id} acknowledged, status={ack.status_code}",
+            )
+            logger.info(
+                "COMMAND_ACK_RX %s CmdID=%d status=%d appliedMode=%d interval=%dms",
+                client.device_id.hex(), ack.command_id, ack.status_code,
+                ack.applied_mode, ack.applied_interval_ms,
             )
             return
 

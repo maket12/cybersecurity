@@ -15,6 +15,7 @@ import java.security.SecureRandom;
 import java.util.Arrays;
 
 import ru.cybersecurity.sptpclient.security.ClientIDS;
+import ru.cybersecurity.sptpclient.security.Kuznyechik;
 
 /**
  * Real TCP binary SPTP client matching tasks/task_3/src/protocol/.
@@ -42,6 +43,7 @@ public class SptpNetworkClient {
     public static final int MSG_ERROR_ALERT = 0xFF;
 
     public static final int FLAG_NONE = 0x00;
+    public static final int FLAG_ENCRYPTED = 0x01;
     public static final int FLAG_ACK_REQ = 0x02;
 
     public static final class Packet {
@@ -86,6 +88,7 @@ public class SptpNetworkClient {
     private OutputStream out;
     private byte[] sessionEncKey;
     private byte[] sessionAuthKey;
+    private Kuznyechik sessionCipher;
     private long seqId = 1;
 
     public SptpNetworkClient(byte[] deviceId, byte[] psk, ClientIDS ids) {
@@ -116,6 +119,7 @@ public class SptpNetworkClient {
         zeroize(sessionAuthKey);
         sessionEncKey = null;
         sessionAuthKey = null;
+        sessionCipher = null;
         ids.resetSession();
         seqId = 1;
         if (socket != null) {
@@ -179,6 +183,7 @@ public class SptpNetworkClient {
 
         sessionEncKey = kEnc;
         sessionAuthKey = kAuth;
+        sessionCipher = new Kuznyechik(kEnc);
         ids.resetSession();
         seqId = 1;
     }
@@ -198,9 +203,31 @@ public class SptpNetworkClient {
         buf.putFloat(9.81f);
         buf.putShort((short) modeCode);
 
+        byte[] plain = buf.array();
+        byte[] enc = sessionCipher != null ? sessionCipher.encryptPayload(plain) : plain;
         long currentSeq = seqId++;
-        sendPacket(MSG_TELEMETRY, FLAG_ACK_REQ, 0, currentSeq, buf.array(), sessionAuthKey);
+        sendPacket(MSG_TELEMETRY, FLAG_ACK_REQ | (sessionCipher != null ? FLAG_ENCRYPTED : FLAG_NONE),
+                0, currentSeq, enc, sessionAuthKey);
         return currentSeq;
+    }
+
+    public synchronized byte[] decryptSessionPayload(byte[] payload) {
+        return sessionCipher != null ? sessionCipher.decryptPayload(payload) : payload;
+    }
+
+    public synchronized void sendCommandAck(int commandId, int statusCode, int appliedMode, int appliedIntervalMs)
+            throws IOException {
+        if (sessionAuthKey == null) {
+            throw new IllegalStateException("Session is not authenticated");
+        }
+        ByteBuffer buf = ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN);
+        buf.putInt(commandId);
+        buf.put((byte) statusCode);
+        buf.put((byte) appliedMode);
+        buf.putInt(appliedIntervalMs);
+        byte[] plain = buf.array();
+        byte[] enc = sessionCipher != null ? sessionCipher.encryptPayload(plain) : plain;
+        sendPacket(MSG_COMMAND_ACK, FLAG_ENCRYPTED, 0, seqId++, enc, sessionAuthKey);
     }
 
     public synchronized Packet tryReadResponse(int timeoutMs) throws IOException {
