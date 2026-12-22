@@ -44,6 +44,10 @@ public class MainActivity extends AppCompatActivity {
     private final ClientIDS clientIds = new ClientIDS(DEFAULT_DEVICE_ID, ClientIDS.DEFAULT_MAX_CLOCK_SKEW_MS);
     private final SptpNetworkClient netClient = new SptpNetworkClient(DEFAULT_DEVICE_ID, DEFAULT_PSK, clientIds);
     private final AtomicInteger seqCounter = new AtomicInteger(0);
+    private final java.util.Random sensorRandom = new java.util.Random();
+    private double sensorTempBase = 23.5;
+    private double sensorHumBase = 45.0;
+    private float sensorBattery = 99.0f;
 
     private volatile boolean connected = false;
     private volatile boolean serverAuthenticated = false;
@@ -129,10 +133,18 @@ public class MainActivity extends AppCompatActivity {
         }
         executor.execute(() -> {
             try {
-                float temp = 23.5f;
-                float hum = 45.0f;
-                float pressure = 1013.25f;
-                float battery = 99.0f;
+                float temp, hum, pressure, battery;
+                synchronized (sensorRandom) {
+                    // Simulate realistic sensor drift around a slowly varying baseline
+                    // (kept well inside IDS sanity bounds and non-spike deltas).
+                    sensorTempBase += (sensorRandom.nextDouble() - 0.5) * 0.2;
+                    sensorHumBase += (sensorRandom.nextDouble() - 0.5) * 0.4;
+                    sensorBattery = Math.max(1.0f, sensorBattery - 0.02f);
+                    temp = (float) (sensorTempBase + (sensorRandom.nextDouble() - 0.5) * 0.4);
+                    hum = (float) (sensorHumBase + (sensorRandom.nextDouble() - 0.5) * 0.6);
+                    pressure = (float) (1013.25 + (sensorRandom.nextDouble() - 0.5) * 1.2);
+                    battery = sensorBattery;
+                }
                 int modeCode = "LOW_POWER".equals(currentMode) ? 2 : ("ALERT".equals(currentMode) ? 4 : 1);
                 long seq = netClient.sendTelemetry(temp, hum, pressure, battery, modeCode);
                 String payload = String.format(Locale.US, "seq=%d;temp=%.1f;hum=%.1f;mode=%s", seq, temp, hum, currentMode);
