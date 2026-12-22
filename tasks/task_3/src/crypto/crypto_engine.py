@@ -42,17 +42,9 @@ class CryptoEngine:
 
     @classmethod
     def verify_hmac(cls, key: bytes, message: bytes, expected_mac: bytes) -> bool:
-        """Verify HMAC in constant time to prevent timing attacks (CWE-208).
-
-        Fallback: also accept a legacy plain SHA3-256 MAC computed as
-        SHA3-256(key || message) — some demo clients (e.g. early Android build)
-        sign packets this way instead of RFC 2104 HMAC.
-        """
+        """Verify HMAC in constant time to prevent timing attacks (CWE-208)."""
         actual_mac = cls.compute_hmac(key, message)
-        if hmac.compare_digest(actual_mac, expected_mac):
-            return True
-        legacy_mac = cls.sha3_256(key + message)
-        return hmac.compare_digest(legacy_mac, expected_mac)
+        return hmac.compare_digest(actual_mac, expected_mac)
 
     @classmethod
     def derive_session_keys(cls, psk: bytes, nonce_c: bytes, nonce_s: bytes) -> Tuple[bytes, bytes]:

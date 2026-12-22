@@ -236,6 +236,10 @@ public class SptpNetworkClient {
     private Packet readPacket() throws IOException {
         byte[] header = new byte[HEADER_SIZE];
         in.readFully(header);
+        if (header[0] != 'S' || header[1] != 'E' || header[2] != 'C' || header[3] != 'T') {
+            throw new IOException("Received non-SPTP data (bad magic). "
+                    + "Check that host/port point to the SPTP server and no proxy/VPN intercepts the connection.");
+        }
         ByteBuffer bb = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN);
         bb.position(4); // skip magic
         bb.get(); // version

@@ -169,7 +169,15 @@ class SPTPServer:
                 await self._process_packet(reader, writer, client, packet)
 
             except ProtocolError as pe:
-                logger.error("Protocol error from %s: %s", client_addr, pe)
+                msg = str(pe)
+                if "magic" in msg.lower():
+                    logger.warning(
+                        "Non-SPTP bytes from %s (%s) — closed. Usually an HTTP proxy "
+                        "('CONNECT ...'), port health-check, or wrong client port.",
+                        client_addr, msg,
+                    )
+                else:
+                    logger.error("Protocol error from %s: %s", client_addr, pe)
                 break
             except Exception as e:
                 logger.exception("Unexpected error in client loop: %s", e)
