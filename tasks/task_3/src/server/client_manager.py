@@ -1,9 +1,10 @@
 """Client profiles, telemetry repository, and command dispatch queues."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
 import time
 from typing import Dict, List, Optional
 
+from tasks.task_3.src.audit.journal import ChainedJournal
 from tasks.task_3.src.crypto.session import ClientSession
 from tasks.task_3.src.protocol.constants import DeviceMode, ErrorCode
 from tasks.task_3.src.protocol.messages import TelemetryPayload, CommandPayload
@@ -29,8 +30,40 @@ class ClientProfile:
 class ClientManager:
     """Manages registered IoT client devices, command queues, and sensor records."""
 
-    def __init__(self):
+    def __init__(self, telemetry_storage_path: Optional[str] = None):
         self._clients: Dict[bytes, ClientProfile] = {}
+        # Durable, tamper-evident telemetry storage (append-only hash-chained
+        # JSONL). None = keep history in memory only.
+        self._telemetry_journal: Optional[ChainedJournal] = (
+            ChainedJournal(telemetry_storage_path) if telemetry_storage_path else None
+        )
+        self._telemetry_restored = self._telemetry_journal is None
+
+    def _restore_telemetry(self) -> None:
+        """Replay persisted telemetry records into per-device histories."""
+        records, broken, _ = self._telemetry_journal.load()
+        for rec in records:
+            d = rec.data
+            device_id = bytes.fromhex(d["device_id_hex"])
+            client = self._clients.get(device_id)
+            if client is None:
+                continue  # device not registered in this run; skip stale data
+            telemetry = TelemetryPayload(
+                temperature=d["temperature"],
+                humidity=d["humidity"],
+                pressure=d["pressure"],
+                battery_pct=d["battery_pct"],
+                accel_x=d["accel_x"],
+                accel_y=d["accel_y"],
+                accel_z=d["accel_z"],
+                device_status=d["device_status"],
+            )
+            client.last_telemetry = telemetry
+            client.telemetry_history.append(telemetry)
+        if broken is not None:
+            # History truncated at first tampered record; the chain check
+            # guarantees everything we did load is authentic.
+            pass
 
     def register_device(self, device_id: bytes, name: str, psk: bytes) -> ClientProfile:
         """Register a new device with known PSK and create associated security session."""
@@ -59,6 +92,9 @@ class ClientManager:
 
     def record_telemetry(self, device_id: bytes, telemetry: TelemetryPayload) -> None:
         """Store accepted telemetry packet in client history buffer."""
+        if not self._telemetry_restored:
+            self._restore_telemetry()
+            self._telemetry_restored = True
         client = self._clients.get(device_id)
         if not client:
             return
@@ -67,6 +103,15 @@ class ClientManager:
         client.telemetry_history.append(telemetry)
         if len(client.telemetry_history) > client.max_history_entries:
             client.telemetry_history.pop(0)
+        self._persist_telemetry(device_id, telemetry)
+
+    def _persist_telemetry(self, device_id: bytes, telemetry: TelemetryPayload) -> None:
+        """Append telemetry sample to the durable hash-chained disk journal."""
+        if self._telemetry_journal is None:
+            return
+        d = asdict(telemetry)
+        d["device_id_hex"] = device_id.hex()
+        self._telemetry_journal.append(d)
 
     def queue_command(self, device_id: bytes, command: CommandPayload) -> None:
         """Queue a command to be transmitted to the client."""

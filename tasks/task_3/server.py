@@ -31,7 +31,7 @@ DEFAULT_PSK = bytes.fromhex("0123456789abcdef0123456789abcdef0123456789abcdef012
 
 
 async def main_async(args: argparse.Namespace) -> None:
-    server = SPTPServer(host=args.host, port=args.port)
+    server = SPTPServer(host=args.host, port=args.port, storage_dir=args.storage_dir)
 
     # Register default virtual device for testing and demo
     server.client_manager.register_device(
@@ -95,6 +95,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="SPTP Secure IoT Server")
     parser.add_argument("--host", default="127.0.0.1", help="Host interface to bind (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8888, help="Port to listen on (default: 8888)")
+    parser.add_argument("--storage-dir", default="tasks/task_3/data",
+                        help="Directory for durable hash-chained journals (audit.jsonl, telemetry.jsonl)")
     parser.add_argument("--device-id", help="Hex string of 16-byte Device UUID")
     parser.add_argument("--device-name", help="Human-readable device name")
     parser.add_argument("--psk", help="Hex string of 32-byte Pre-Shared Key")

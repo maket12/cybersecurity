@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 *.zip
 temp_*
+tasks/task_3/data/

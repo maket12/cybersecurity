@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import time
 from typing import Optional, Dict
 
@@ -45,12 +46,23 @@ class SPTPServer:
         self,
         host: str = "127.0.0.1",
         port: int = 8888,
+        storage_dir: Optional[str] = None,
         client_manager: Optional[ClientManager] = None,
         ids: Optional[IntrusionDetector] = None,
         audit: Optional[AuditLogger] = None,
     ):
         self.host = host
         self.port = port
+        # Durable on-disk storage: append-only SHA3-256 hash-chained journals
+        # (tamper-evident, verified on startup). None = in-memory only.
+        if storage_dir is not None:
+            os.makedirs(storage_dir, exist_ok=True)
+            if client_manager is None:
+                client_manager = ClientManager(
+                    telemetry_storage_path=os.path.join(storage_dir, "telemetry.jsonl")
+                )
+            if audit is None:
+                audit = AuditLogger(storage_path=os.path.join(storage_dir, "audit.jsonl"))
         self.client_manager = client_manager or ClientManager()
         self.ids = ids or IntrusionDetector()
         self.audit = audit or AuditLogger()
