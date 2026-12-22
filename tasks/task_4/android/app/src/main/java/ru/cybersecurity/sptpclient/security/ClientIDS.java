@@ -115,46 +115,6 @@ public class ClientIDS {
     }
 
     public static byte[] computeHmacSha3_256(byte[] key, byte[] data) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA3-256");
-            mac.init(new SecretKeySpec(key, "HmacSHA3-256"));
-            return mac.doFinal(data);
-        } catch (NoSuchAlgorithmException | InvalidKeyException e) {
-            // Fallback for Android API < 30 without BouncyCastle provider registered:
-            // compute RFC 2104 HMAC using SHA3-256 MessageDigest directly.
-            return hmacSha3Fallback(key, data);
-        }
-    }
-
-    private static byte[] hmacSha3Fallback(byte[] key, byte[] data) {
-        try {
-            MessageDigest md;
-            int blockSize;
-            try {
-                md = MessageDigest.getInstance("SHA3-256");
-                blockSize = 136; // SHA3-256 rate in bytes
-            } catch (NoSuchAlgorithmException e) {
-                md = MessageDigest.getInstance("SHA-256");
-                blockSize = 64; // SHA-256 block size in bytes
-            }
-            byte[] k = key.length > blockSize ? md.digest(key) : Arrays.copyOf(key, blockSize);
-            if (k.length < blockSize) {
-                k = Arrays.copyOf(k, blockSize);
-            }
-            byte[] ipad = new byte[blockSize];
-            byte[] opad = new byte[blockSize];
-            for (int i = 0; i < blockSize; i++) {
-                ipad[i] = (byte) (k[i] ^ 0x36);
-                opad[i] = (byte) (k[i] ^ 0x5c);
-            }
-            md.reset();
-            md.update(ipad);
-            byte[] inner = md.digest(data);
-            md.reset();
-            md.update(opad);
-            return md.digest(inner);
-        } catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA3-256 and SHA-256 unavailable", ex);
-        }
+        return Sha3_256.hmac(key, data);
     }
 }

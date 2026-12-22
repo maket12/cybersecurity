@@ -278,17 +278,7 @@ public class SptpNetworkClient {
         byte[] labelBytes = label.getBytes(StandardCharsets.US_ASCII);
         ByteBuffer bb = ByteBuffer.allocate(psk.length + nonceC.length + nonceS.length + labelBytes.length);
         bb.put(psk).put(nonceC).put(nonceS).put(labelBytes);
-        try {
-            MessageDigest md;
-            try {
-                md = MessageDigest.getInstance("SHA3-256");
-            } catch (NoSuchAlgorithmException e) {
-                md = MessageDigest.getInstance("SHA-256");
-            }
-            return md.digest(bb.array());
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("No SHA3-256 or SHA-256 available", e);
-        }
+        return ru.cybersecurity.sptpclient.security.Sha3_256.digest(bb.array());
     }
 
     private static void zeroize(byte[] buf) {
