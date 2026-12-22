@@ -178,6 +178,35 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void handleServerMessage(SptpNetworkClient.Packet packet) throws Exception {
+        if (packet.msgType == SptpNetworkClient.MSG_FORCE_REAUTH || packet.msgType == SptpNetworkClient.MSG_ERROR_ALERT) {
+            String reason = "Untrusted device";
+            if (packet.payload.length >= 3) {
+                java.nio.ByteBuffer eb = java.nio.ByteBuffer.wrap(packet.payload).order(java.nio.ByteOrder.BIG_ENDIAN);
+                eb.get(); // error code
+                int len = eb.getShort() & 0xFFFF;
+                if (packet.payload.length >= 3 + len) {
+                    byte[] txt = new byte[len];
+                    eb.get(txt);
+                    reason = new String(txt, java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+            final String finalReason = reason;
+            if (packet.msgType == SptpNetworkClient.MSG_FORCE_REAUTH) {
+                // Zero-Trust enforcement: server revoked session trust — block all client work
+                serverAuthenticated = false;
+                auditLog.append("TRUST_BLOCKED", "Session untrusted by server: " + finalReason);
+                mainHandler.post(() -> {
+                    tvConnectionStatus.setText("Статус: ЗАБЛОКИРОВАНО (UNTRUSTED, низкий trust score)");
+                    tvServerAuth.setText("Аутентификация: ОТОЗВАНА — требуется повторная аутентификация");
+                    appendMessage("[ZERO-TRUST] Server revoked trust! Telemetry & commands blocked: " + finalReason);
+                    appendMessage("[ZERO-TRUST] Нажмите 'Подключиться' для повторного рукопожатия (восстановление доверия)");
+                });
+            } else {
+                auditLog.append("SERVER_ALERT", finalReason);
+                mainHandler.post(() -> appendMessage("[SERVER ALERT] " + finalReason + " (запросы ограничены доверием)"));
+            }
+            return;
+        }
         if (packet.msgType != SptpNetworkClient.MSG_COMMAND) {
             final int type = packet.msgType;
             mainHandler.post(() -> appendMessage("[RX] msgType=0x" + Integer.toHexString(type)));

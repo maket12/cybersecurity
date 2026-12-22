@@ -51,7 +51,7 @@ def start_console_controller(loop: asyncio.AbstractEventLoop, server: SPTPServer
                     cmd.command_id, label, interval_ms, DEFAULT_DEVICE_ID.hex())
 
     def reader_thread() -> None:
-        print(" [CONTROL] Server commands: normal | low | diag | alert  (or: <mode> <interval_ms>, e.g. 'diag 250')")
+        print(" [CONTROL] Commands: normal | low | diag | alert | penalty [amount] (default 0.4) | trust")
         while True:
             try:
                 line = sys.stdin.readline()
@@ -64,7 +64,29 @@ def start_console_controller(loop: asyncio.AbstractEventLoop, server: SPTPServer
                 continue
             preset = MODE_PRESETS.get(parts[0])
             if not preset:
-                print(f" [CONTROL] Unknown mode '{parts[0]}'. Use normal | low | diag | alert")
+                if parts[0] == "penalty":
+                    amount = 0.4
+                    if len(parts) >= 2:
+                        try:
+                            amount = float(parts[1])
+                        except ValueError:
+                            pass
+                    loop.call_soon_threadsafe(
+                        lambda a=amount: asyncio.ensure_future(
+                            server.penalize_device(DEFAULT_DEVICE_ID, a, "Operator trust penalty (demo violation)")
+                        )
+                    )
+                    continue
+                if parts[0] == "trust":
+                    prof = server.client_manager.get_client(DEFAULT_DEVICE_ID)
+                    if prof:
+                        from tasks.task_3.src.server.trust_engine import TrustEngine
+                        lvl = TrustEngine.get_level(prof.session.trust_score)
+                        logger.info("TRUST %s score=%.2f level=%s authenticated=%s",
+                                    DEFAULT_DEVICE_ID.hex()[:8], prof.session.trust_score,
+                                    lvl.value, prof.session.is_authenticated)
+                    continue
+                print(f" [CONTROL] Unknown mode '{parts[0]}'. Use normal | low | diag | alert | penalty [amount] | trust")
                 continue
             mode_code, interval_ms = preset
             if len(parts) >= 2 and parts[1].isdigit():

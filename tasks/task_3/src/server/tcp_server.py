@@ -68,6 +68,7 @@ class SPTPServer:
         self.audit = audit or AuditLogger()
         self._server: Optional[asyncio.Server] = None
         self._server_seqs: Dict[bytes, int] = {}
+        self._writers: Dict[bytes, asyncio.StreamWriter] = {}
         self._running = False
 
     async def start(self) -> None:
@@ -88,6 +89,53 @@ class SPTPServer:
             self._server.close()
             await self._server.wait_closed()
         self.audit.log_event("SERVER_STOP", b"\x00" * 16, "Server shut down")
+
+    async def penalize_device(self, device_id: bytes, amount: float, reason: str) -> Optional[TrustLevel]:
+        """Apply a TrustEngine penalty to a device session and enforce its privileges."""
+        client = self.client_manager.get_client(device_id)
+        if client is None:
+            return None
+        session = client.session
+        score, level = TrustEngine.apply_penalty(session, reason, amount)
+        self.audit.log_event(
+            "TRUST_PENALTY",
+            device_id,
+            f"{reason}. Trust -{amount:.2f} -> {score:.2f} ({level.value})",
+        )
+        logger.warning(
+            "TRUST %s -> score=%.2f level=%s (reason: %s)",
+            device_id.hex()[:8], score, level.value, reason,
+        )
+
+        writer = self._writers.get(device_id)
+        if level == TrustLevel.UNTRUSTED and writer is not None:
+            # Revoke session keys immediately: further authenticated work is impossible
+            # until the device passes a fresh challenge-response handshake.
+            session.reset_auth()
+            try:
+                await self._send_packet(
+                    writer, client, MessageType.FORCE_REAUTH,
+                    ErrorAlertPayload(ErrorCode.ERR_UNTRUSTED, "UNTRUSTED: telemetry blocked, re-auth required").to_bytes(),
+                    status=ErrorCode.ERR_UNTRUSTED,
+                )
+            except Exception:
+                pass
+            self.audit.log_event("FORCE_REAUTH", device_id, "Session revoked due to low trust score")
+            logger.warning("Session REVOKED for %s — telemetry & commands blocked, FORCE_REAUTH sent", device_id.hex()[:8])
+        elif level == TrustLevel.BANNED and writer is not None:
+            try:
+                await self._send_packet(
+                    writer, client, MessageType.ERROR_ALERT,
+                    ErrorAlertPayload(ErrorCode.ERR_UNTRUSTED, "BANNED: device quarantined").to_bytes(),
+                    status=ErrorCode.ERR_UNTRUSTED,
+                )
+                await writer.drain()
+            except Exception:
+                pass
+            writer.close()
+            self._writers.pop(device_id, None)
+            logger.error("Device %s BANNED (score < 0.20) — connection terminated and quarantined", device_id.hex()[:8])
+        return level
 
     def _next_server_seq(self, device_id: bytes) -> int:
         seq = self._server_seqs.get(device_id, 1)
@@ -168,6 +216,7 @@ class SPTPServer:
                     await writer.wait_closed()
                     return
 
+                self._writers[header.device_id] = writer
                 # 5. Route packet based on message type
                 await self._process_packet(reader, writer, client, packet)
 
@@ -191,7 +240,6 @@ class SPTPServer:
             await writer.wait_closed()
         except Exception:
             pass
-
     async def _process_packet(
         self,
         reader: asyncio.StreamReader,
