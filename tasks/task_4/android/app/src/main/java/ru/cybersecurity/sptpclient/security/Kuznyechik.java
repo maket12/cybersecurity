@@ -44,7 +44,11 @@ public final class Kuznyechik {
     public byte[] encryptPayload(byte[] plaintext) {
         byte[] nonce = new byte[8];
         new SecureRandom().nextBytes(nonce);
-        return ctr(nonce, plaintext);
+        byte[] body = ctr(nonce, plaintext);
+        byte[] out = new byte[8 + body.length];
+        System.arraycopy(nonce, 0, out, 0, 8);
+        System.arraycopy(body, 0, out, 8, body.length);
+        return out;
     }
 
     public byte[] decryptPayload(byte[] payloadWithNonce) {

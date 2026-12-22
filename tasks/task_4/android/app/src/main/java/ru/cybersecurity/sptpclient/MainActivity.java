@@ -167,9 +167,27 @@ public class MainActivity extends AppCompatActivity {
                             handleServerMessage(resp);
                         }
                     }
+                } catch (java.io.IOException ioe) {
+                    // Transport broken (server closed socket / timeout on read):
+                    // stop loop cleanly instead of flooding the UI with errors.
+                    connected = false;
+                    serverAuthenticated = false;
+                    auditLog.append("LINK_LOST", String.valueOf(ioe.getMessage()));
+                    mainHandler.post(() -> {
+                        tvConnectionStatus.setText("Статус соединения: DISCONNECTED");
+                        tvServerAuth.setText("Аутентификация сервера: не выполнена");
+                        appendMessage("[NET] Соединение разорвано: " + ioe.getMessage());
+                    });
+                    break;
                 } catch (Exception e) {
                     if (connected) {
                         mainHandler.post(() -> appendMessage("[AUTO] Error: " + e.getMessage()));
+                    }
+                    try {
+                        Thread.sleep(300);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
                     }
                 }
             }
@@ -271,7 +289,16 @@ public class MainActivity extends AppCompatActivity {
 
     private void appendMessage(String msg) {
         String existing = tvMessages.getText().toString();
-        tvMessages.setText(existing + msg + "\n");
+        String next = existing + msg + "\n";
+        // Bound the on-screen log buffer so frequent updates never stall the UI thread
+        if (next.length() > 6000) {
+            next = next.substring(next.length() - 5000);
+            int nl = next.indexOf('\n');
+            if (nl >= 0 && nl < next.length() - 1) {
+                next = next.substring(nl + 1);
+            }
+        }
+        tvMessages.setText(next);
     }
 
     @Override
