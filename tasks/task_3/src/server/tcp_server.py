@@ -135,14 +135,17 @@ class SPTPServer:
                 # 1. Read fixed header
                 try:
                     hdr_raw = await reader.readexactly(HEADER_SIZE)
-                except (asyncio.IncompleteReadError, ConnectionResetError):
+                except (asyncio.IncompleteReadError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
                     break
 
                 header = SPTPHeader.from_bytes(hdr_raw)
 
                 # 2. Read payload and MAC
                 rest_len = header.payload_length + MAC_SIZE
-                rest_raw = await reader.readexactly(rest_len)
+                try:
+                    rest_raw = await reader.readexactly(rest_len)
+                except (asyncio.IncompleteReadError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                    break
 
                 payload = rest_raw[: header.payload_length]
                 mac = rest_raw[header.payload_length :]
@@ -318,6 +321,12 @@ class SPTPServer:
                 "TELEMETRY_ACCEPTED",
                 client.device_id,
                 f"T={telemetry.temperature:.1f}C, H={telemetry.humidity:.1f}%, P={telemetry.pressure:.1f}hPa, B={telemetry.battery_pct:.1f}%",
+            )
+            logger.info(
+                "TELEMETRY_RX %s T=%.1fC H=%.1f%% P=%.1fhPa B=%.1f%% | saved to disk journal",
+                client.device_id.hex(),
+                telemetry.temperature, telemetry.humidity,
+                telemetry.pressure, telemetry.battery_pct,
             )
 
             # Check if server has pending commands for this client
