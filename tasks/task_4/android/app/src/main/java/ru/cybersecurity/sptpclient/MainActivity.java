@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import ru.cybersecurity.sptpclient.net.SptpNetworkClient;
 import ru.cybersecurity.sptpclient.security.ClientAuditLog;
 import ru.cybersecurity.sptpclient.security.ClientIDS;
 
@@ -41,6 +42,7 @@ public class MainActivity extends AppCompatActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ClientAuditLog auditLog = new ClientAuditLog();
     private final ClientIDS clientIds = new ClientIDS(DEFAULT_DEVICE_ID, ClientIDS.DEFAULT_MAX_CLOCK_SKEW_MS);
+    private final SptpNetworkClient netClient = new SptpNetworkClient(DEFAULT_DEVICE_ID, DEFAULT_PSK, clientIds);
     private final AtomicInteger seqCounter = new AtomicInteger(0);
 
     private volatile boolean connected = false;
@@ -82,28 +84,39 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         executor.execute(() -> {
-            connected = true;
-            // Perform cryptographic server handshake verification (HMAC-SHA3-256 over challenge)
-            byte[] challenge = ("SPTP_HELLO|" + System.currentTimeMillis()).getBytes(StandardCharsets.UTF_8);
-            byte[] serverMac = ClientIDS.computeHmacSha3_256(DEFAULT_PSK, challenge);
-            boolean authOk = ClientIDS.verifyHmacSha3_256(DEFAULT_PSK, challenge, serverMac);
-            serverAuthenticated = authOk;
-            clientIds.resetSession();
+            try {
+                int port = Integer.parseInt(portStr);
+                netClient.connect(host, port, 5000);
+                netClient.performHandshake();
+                connected = true;
+                serverAuthenticated = true;
 
-            auditLog.append("CONNECT", "Connected to " + host + ":" + portStr + ", auth=" + authOk);
-            mainHandler.post(() -> {
-                tvConnectionStatus.setText("Статус соединения: CONNECTED (" + host + ":" + portStr + ")");
-                tvServerAuth.setText("Аутентификация сервера: " + (authOk ? "OK (HMAC-SHA3-256)" : "FAILED"));
-                appendMessage("[HANDSHAKE] Server authentication: " + (authOk ? "OK" : "FAILED"));
-            });
+                auditLog.append("CONNECT", "Connected to " + host + ":" + port + ", auth=true (SPTP TCP)");
+                mainHandler.post(() -> {
+                    tvConnectionStatus.setText("Статус соединения: CONNECTED (" + host + ":" + port + ")");
+                    tvServerAuth.setText("Аутентификация сервера: OK (HMAC-SHA3-256)");
+                    appendMessage("[HANDSHAKE] Server authentication: OK (TCP SPTP)");
+                });
+            } catch (Exception e) {
+                connected = false;
+                serverAuthenticated = false;
+                netClient.disconnect();
+                auditLog.append("CONNECT_FAIL", host + ":" + portStr + " — " + e.getMessage());
+                mainHandler.post(() -> {
+                    tvConnectionStatus.setText("Статус соединения: ERROR");
+                    tvServerAuth.setText("Аутентификация сервера: FAILED");
+                    appendMessage("[ERR] " + e.getMessage());
+                });
+            }
         });
     }
 
     private void disconnect() {
         connected = false;
         serverAuthenticated = false;
+        executor.execute(netClient::disconnect);
         clientIds.resetSession();
-        auditLog.append("DISCONNECT", "Session closed by user");
+        auditLog.append("DISCONNECT", "Session closed by user; keys zeroized");
         tvConnectionStatus.setText("Статус соединения: DISCONNECTED");
         tvServerAuth.setText("Аутентификация сервера: не выполнена");
         appendMessage("[NET] Disconnected.");
@@ -115,21 +128,28 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         executor.execute(() -> {
-            int seq = seqCounter.incrementAndGet();
-            String payload = String.format(Locale.US, "seq=%d;temp=23.5;hum=45.0;mode=%s", seq, currentMode);
-            byte[] mac = ClientIDS.computeHmacSha3_256(DEFAULT_PSK, payload.getBytes(StandardCharsets.UTF_8));
-            auditLog.append("TELEMETRY", payload);
+            try {
+                float temp = 23.5f;
+                float hum = 45.0f;
+                float pressure = 1013.25f;
+                float battery = 99.0f;
+                int modeCode = "LOW_POWER".equals(currentMode) ? 2 : ("ALERT".equals(currentMode) ? 4 : 1);
+                long seq = netClient.sendTelemetry(temp, hum, pressure, battery, modeCode);
+                String payload = String.format(Locale.US, "seq=%d;temp=%.1f;hum=%.1f;mode=%s", seq, temp, hum, currentMode);
+                auditLog.append("TELEMETRY", payload);
 
-            // Simulate receiving a validated control command from server
-            int cmdId = seq;
-            ClientIDS.ValidationResult cmdCheck = clientIds.validateCommand(cmdId, currentMode, pollingIntervalMs);
-            mainHandler.post(() -> {
-                appendMessage("[TX] #" + seq + " " + payload + " mac=" + bytesToHex(mac).substring(0, 12) + "...");
-                if (cmdCheck.ok) {
-                    tvLastCommands.setText("cmd_id=" + cmdId + " mode=" + currentMode + " interval=" + pollingIntervalMs + "ms [VALID]");
-                    tvCurrentMode.setText("Режим работы: " + currentMode + " (" + pollingIntervalMs + " мс)");
-                }
-            });
+                SptpNetworkClient.Packet resp = netClient.tryReadResponse(300);
+                mainHandler.post(() -> {
+                    appendMessage("[TX] #" + seq + " " + payload);
+                    if (resp != null) {
+                        appendMessage("[RX] msgType=0x" + Integer.toHexString(resp.msgType) + " status=" + resp.status);
+                        tvLastCommands.setText("Последний ответ сервера: type=0x" + Integer.toHexString(resp.msgType) + " status=" + resp.status);
+                    }
+                });
+            } catch (Exception e) {
+                auditLog.append("TX_ERR", String.valueOf(e.getMessage()));
+                mainHandler.post(() -> appendMessage("[ERR] Telemetry failed: " + e.getMessage()));
+            }
         });
     }
 

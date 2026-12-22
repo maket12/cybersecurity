@@ -17,7 +17,7 @@ import javax.crypto.spec.SecretKeySpec;
 public class ClientIDS {
 
     public static final int MAGIC_LENGTH = 4;
-    public static final byte[] SPTP_MAGIC = new byte[]{'S', 'P', 'T', 'P'};
+    public static final byte[] SPTP_MAGIC = new byte[]{'S', 'E', 'C', 'T'};
     public static final int PROTOCOL_VERSION = 1;
     public static final int MIN_POLLING_INTERVAL_MS = 100;
     public static final int MAX_POLLING_INTERVAL_MS = 60_000;
